@@ -11,7 +11,7 @@
    ```
 
    The live tier records into a throwaway directory, not your ledger or `omp stats`. Every check prints PASS, FAIL, or SKIP. A SKIP means the model never made the tool call a probe needed; rerun that probe alone with `--probe NAME` (`resume` also runs `normal`). A FAIL that says the model declined the task as an attached file's instructions means the typed task line stopped working (see [decision 12](decisions.md#12-a-typed-line-names-the-task-file-as-the-users-request)). Artifacts stay in the printed work directory.
-2. A failed version check alone means omp changed. Read the installed changelog (`"$(dirname "$(realpath "$(command -v omp)")")/../CHANGELOG.md"`) for print mode, events, sessions, approval, task, and async. Re-verify the affected claims. Then update the version in SKILL.md ("last verified against omp **x.y.z**") and in the README.
+2. A failed version check alone means omp changed. Read the changelog for print mode, events, sessions, approval, task, and async. A package install has it at `"$(dirname "$(realpath "$(command -v omp)")")/../CHANGELOG.md"`. A compiled binary (`file "$(command -v omp)"` says Mach-O or ELF) has no changelog or source beside it: run `npm pack @oh-my-pi/pi-coding-agent@<version>` in an empty scratch directory and extract it, which gives the release's `CHANGELOG.md` and `src/`. Diffing the old and new `src/` shows what changed. Re-verify the affected claims. Then update the version in SKILL.md ("last verified against omp **x.y.z**") and in the README.
 3. Any other FAIL means a documented behavior drifted. Fix the skill text, the scripts, or both, and record the change in [decisions.md](decisions.md) if it changes a decision.
 4. Reinstall the skill. Installed copies don't follow this checkout:
 

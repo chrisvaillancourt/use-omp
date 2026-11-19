@@ -22,7 +22,7 @@ Skip routine edits, questions that a test or a source check settles, and work th
 
 Before launching, identify the target workspace, task, permitted changes, expected deliverable, and verification. For a review, say explicitly whether files may change. For implementation, assign disjoint ownership if another agent is editing concurrently; use an isolated worktree when appropriate.
 
-Resolve the installed executable with `command -v omp` and check `omp --version`. This skill was last verified against omp **18.22.2**; on a different version, read `omp --help` before relying on the flags below.
+Resolve the installed executable with `command -v omp` and check `omp --version`. This skill was last verified against omp **19.0.0**; on a different version, read `omp --help` before relying on the flags below.
 
 Choose the model from what the user said:
 
@@ -44,11 +44,12 @@ Keep default tool, extension, skill, and rule discovery enabled. For normal-capa
 
 Set reasoning effort with `--thinking <level>` (`off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, or `auto`) when the user names one or the task warrants it. Without it, omp resolves effort through its own chain (selector suffix, role and model defaults, then the global setting), so pass it whenever effort must be fixed. A `provider/model:level` selector suffix also works; an explicit `--thinking` overrides it.
 
-Headless is not identical to interactive (omp 18.22.2):
+Headless is not identical to interactive (omp 19.0.0):
 
 - Two default-on settings create background jobs, as in the TUI: `async.enabled` (task subagents) and `bash.autoBackground.enabled` (bash commands still running after 60 seconds, such as a long test suite). The child keeps working while they run. Without `--wait-async`, print mode ends the run when the primary agent's turn ends and cancels any job still running, still exiting 0. The wrapper passes `--wait-async`, so the run waits for its jobs and wakes the child with each result, as the TUI does, until `--max-time`; the task needs no "wait for your subagents" or "no background jobs" line. Bash commands keep omp's tool timeout (300 seconds by default) whether they run inline or in the background, so for longer commands such as a slow test suite, tell the child to pass a larger `timeout` to bash. `--no-async` runs subagents and long commands inline instead (section 3). When launching omp directly, pass `--wait-async`. Unfinished todos do not prompt the agent to continue.
 - `--model` and `--thinking` replace the run's `default` role. omp's own subagents use their configured role (for example `task` or `smol`) when the user has one; an unconfigured role falls back to the run's `--model` and possibly its `--thinking`.
 - The task file arrives as a `<file name="...">` attachment. Without a typed message, a model can decline its instructions as untrusted file content, so the wrapper adds one line after it: "The attached file is my task for you. Carry it out." When launching omp directly with `@file`, add a line like it after `--`. Write the file as direct instructions to the agent.
+- Tool-call intent tracing is off unless `tools.intentTracing` is set: the TUI asks the model to state each tool call's intent, and print mode does not. The difference saves tokens and changes nothing the summary reads.
 - `ask` is unavailable, extension prompts get default answers, `--restore` is interactive-only, and print mode ignores `plan.defaultOnStartup`, so an interactive plan-first setting is not a headless review gate.
 - With a memory backend enabled, a run reads and writes omp's memory, even with `--no-session`, so earlier runs, including test runs, can surface in its context; in one test a probe answered from memory instead of doing its task. The wrapper turns memory off for each run by default (`memory.backend: off` in its overlay). Choose per run, using the guidance below. [automation.md](references/automation.md#records-and-metrics) covers how memory banks are scoped.
 - omp loads `.env` from the directory it was launched in, not from `--cwd`. The wrapper starts omp in the workspace, as an interactive launch would.

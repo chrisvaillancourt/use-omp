@@ -113,7 +113,7 @@ Normal-capability omp calls can modify files and use configured services. A pare
 
 Reviews keep full capabilities so the reviewer can run tests and reproduce issues. The skill protects the user's files by isolating the review (a worktree or clone, scratch files in a temporary directory, `git status` before and after) rather than by restricting tools. `--read-only` (`--approval-mode always-ask`) is opt-in. It blocks bash, eval, edits, MCP tools, and subagents, so a review becomes unverified static analysis. See decision 5 in [docs/decisions.md](docs/decisions.md). Decision 6 explains why the wrapper keeps omp's background jobs and waits for them (`--wait-async`), and how `--no-async` runs them inline.
 
-CLI guidance was checked against installed omp **18.22.2** (source and live runs). The historical schema diagnosis is explicitly scoped to **18.4.9**. Upstream help and the installed version take precedence over cached examples. A successful model response does not verify every optional tool or establish parity with the interactive UI.
+CLI guidance was checked against installed omp **19.0.0** (source and live runs). The historical schema diagnosis is explicitly scoped to **18.4.9**. Upstream help and the installed version take precedence over cached examples. A successful model response does not verify every optional tool or establish parity with the interactive UI.
 
 ## Verification
 
@@ -167,6 +167,8 @@ On 2026-10-19 with omp 18.12.3, the live tier passed every behavior probe with `
 On 2026-10-21 with omp 18.12.3, after the wrapper gained model selection, the memory-off default, and dropped progress events, the live tier passed every check with `openai-codex/gpt-6-luna:low`. An earlier run that day had one SKIP (the model skipped the subagent call), and a `--probe subagent` rerun passed.
 
 On 2026-11-18 with omp 18.22.2, the live tier passed every behavior probe with `openai-codex/gpt-6-luna:low`; the only failure was the version check, before SKILL.md named 18.22.2. A separate probe confirmed that `--wait-async` waits for a background subagent. After the wrapper made background jobs with `--wait-async` its default (decision 6), the subagent and bash probes were rewritten to check that the background job finishes and its result reaches the answer, and they passed. The [audit addendum](docs/2026-10-13-audit.md#upgrade-check-18222-2026-11-18) cites the files.
+
+On 2026-11-19 with omp 19.0.0, the live tier passed every behavior probe with `openai-codex/gpt-6-luna:low`; the only failure was the version check, before SKILL.md named 19.0.0. The 18.22.2 to 19.0.0 source diff leaves every flag, setting ID, and event field the wrapper reads unchanged. The [audit addendum](docs/2026-10-13-audit.md#upgrade-check-1900-2026-11-19) cites the files.
 
 Earlier live checks on 2026-10-06 with omp 18.6.3 exercised a real file read through the default tool setup, JSON event extraction with the documented jq filters, and exact-session recall. The dedicated-session recipe also accepted a dash-prefixed task and an `@`-prefixed literal follow-up without interpreting them as CLI syntax. Both pnpm and npm runners discovered the skill through `skills add . --list`.
 

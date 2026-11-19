@@ -1,6 +1,6 @@
 # Design decisions
 
-Each entry records what was decided, why, the evidence, and when to revisit it. Evidence and experiments are described in [the 2026-10-13 audit](2026-10-13-audit.md). Behavior claims were verified against omp 18.10.3 unless noted, and rechecked against the 18.10.4 and 18.12.3 source diffs, the 18.22.2 source, and live tiers.
+Each entry records what was decided, why, the evidence, and when to revisit it. Evidence and experiments are described in [the 2026-10-13 audit](2026-10-13-audit.md). Behavior claims were verified against omp 18.10.3 unless noted, and rechecked against the 18.10.4 and 18.12.3 source diffs, the 18.22.2 and 19.0.0 sources, and live tiers.
 
 ## 1. JSON event mode is the default launch
 

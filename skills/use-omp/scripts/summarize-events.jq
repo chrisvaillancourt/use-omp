@@ -1,4 +1,4 @@
-# Summarize an omp `--mode json` event file (verified against omp 18.22.2).
+# Summarize an omp `--mode json` event file (verified against omp 19.0.0).
 # Usage: jq -s -f summarize-events.jq events.jsonl                     # the summary, as JSON
 #        jq -rs --arg output answer -f summarize-events.jq events.jsonl  # the answer text, as run-omp.sh writes answer.md
 # A truncated final line makes jq fail; a stream cut at a line boundary shows agent_end_seen: false.

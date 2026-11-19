@@ -57,7 +57,7 @@ Capture stdout and stderr separately and retain the process exit code. Store tra
 
 ## Read the event stream
 
-The first line is a `session` header (`version`, `id`, `cwd`, `timestamp`). Events that matter to a caller (omp 18.22.2):
+The first line is a `session` header (`version`, `id`, `cwd`, `timestamp`). Events that matter to a caller (omp 19.0.0):
 
 - `message_update`: incremental deltas only, with no message snapshot. Not an authoritative message. `tool_execution_update` and `tool_stream_update` are the tool-side equivalents. `run-omp.sh` drops all three from its saved file after omp exits.
 - `message_end`: complete message. For `message.role == "assistant"`, it carries `content[]` (`text`, `thinking`, and `toolCall` blocks), `provider`, `model`, `stopReason`, optional `errorMessage`, and `usage` (`input`, `output`, `cacheRead`, `cacheWrite`, `totalTokens`, `cost.total`).
@@ -95,7 +95,7 @@ jq -r 'select(.type == "message_end" and .message.role == "assistant") | .messag
 
 ## Exit status and completion
 
-In both text and JSON print modes (18.22.2, `modes/print-mode.ts`), exit 1 means the last assistant message ended with `stopReason` `error` or `aborted`, a strict MCP startup failure, a session-store durability failure, a launch failure before the model is called (for example `Error: File not found` for a missing `@file`), a built-in slash command that failed, or, with `--wait-async`, `--max-time` reached before the run ended (`Error: --max-time reached before the run ended; any running jobs were cancelled.`). That last one can fire while omp waits on a retry backoff, not only on a running job. Silent aborts and signal teardowns are not ordinary failures. Exit 3 means the cost cap (`--max-cost` or `session.maxCost`) stopped the run. Usage errors exit 2. Signals exit 130, 143, or 129. Everything else exits 0, including:
+In both text and JSON print modes (19.0.0, `modes/print-mode.ts`), exit 1 means the last assistant message ended with `stopReason` `error` or `aborted`, a strict MCP startup failure, a session-store durability failure, a launch failure before the model is called (for example `Error: File not found` for a missing `@file`), a built-in slash command that failed, or, with `--wait-async`, `--max-time` reached before the run ended (`Error: --max-time reached before the run ended; any running jobs were cancelled.`). That last one can fire while omp waits on a retry backoff, not only on a running job. Silent aborts and signal teardowns are not ordinary failures. Exit 3 means the cost cap (`--max-cost` or `session.maxCost`) stopped the run. Usage errors exit 2. Signals exit 130, 143, or 129. Everything else exits 0, including:
 
 - A `--max-time` deadline that expires between turns or before the first answer. A 1-second deadline exited 0 with no assistant message. A deadline that interrupts a model turn records `aborted` and exits 1.
 - `stopReason` `length`, unless omp's length-stop recovery gives up. Since 18.12.3, print mode waits for that recovery to settle, so a run that ends with `Length-stop recovery gave up …` exits 1. In JSON mode that error arrives as a `notice` event (`level` `error`), and the last `message_end` can still show `length`.
