@@ -29,7 +29,8 @@ Each entry records what was decided, why, the evidence, and when to revisit it. 
 - omp starts in the workspace (`cd` before `exec omp`), because omp loads `.env` from its launch directory, not from `--cwd`. This matches an interactive launch.
 - Record files are created with `umask 077`, but omp runs with the caller's umask. An earlier draft leaked 077 into omp, which would have made every file omp created in the workspace private.
 - TERM, INT, and HUP are forwarded to omp and the record is still written (exit 143 on TERM). INT cannot be trapped when the wrapper itself was started as a background job, so hosts should cancel with TERM.
-- Usage errors exit 2, distinct from omp's exit 1.
+- Usage errors exit 2. omp also exits 2 for a flag it rejects (decision 19) and 1 for most run failures, so read stderr or `final_error` for the reason.
+- Other omp flags pass through after `--`, except the ones the wrapper owns (decision 19).
 
 ## 4. Record every delegated run (option C)
 
@@ -89,7 +90,7 @@ Its revisit trigger was print mode starting to wait for background work, which o
 
 **Decision:** Keep default tool, extension, skill, and rule discovery; never add `--no-tools`, `--tools`, `--no-extensions`, and similar flags for normal work; never loosen approval (`--auto-approve`, `--plan-yolo`) without authorization; and use the user's profile and authentication.
 
-**Why:** omp is valuable as a full agent with its own skills and tools. Old workarounds such as `--no-tools --no-extensions` for a Codex schema bug in 18.4.9 reduced capability without establishing a boundary. The wrapper makes two deliberate per-run changes: `--wait-async` (decision 6), so print mode waits for background jobs as the TUI does instead of dropping them, and memory off (decision 10), because delegated runs are mostly independent second opinions. `--no-async` and `--memory` change them.
+**Why:** omp is valuable as a full agent with its own skills and tools. Old workarounds such as `--no-tools --no-extensions` for a Codex schema bug in 18.4.9 reduced capability without establishing a boundary. The wrapper makes two deliberate per-run changes: `--wait-async` (decision 6), so print mode waits for background jobs as the TUI does instead of dropping them, and memory off (decision 10), because delegated runs are mostly independent second opinions. `--no-async` and `--memory` change them. Since decision 19, a caller can pass other omp flags after `--`, so this rule is kept by SKILL.md and visible in the ledger's `omp_args`, not enforced by the wrapper.
 
 ## 8. No silent model substitution
 
@@ -192,3 +193,13 @@ Every live probe runs with memory off, which is now the wrapper's default (decis
 **Why:** interactive omp has no deadline, and the skill's goal is to behave like it (decision 6). Now that runs wait for background jobs, a deadline that lands while jobs run cancels them and exits 1, and 30 minutes was already short for `xhigh` reviews. A deadline still guards against a run that never ends, and a run it cuts off can be resumed with a larger one.
 
 **Revisit if:** runs routinely hit the default, or stalled runs hold resources for the full hour.
+
+## 19. Other omp flags pass through after `--`; the wrapper refuses only the ones it owns
+
+**Decision (user, 2026-11-22):** `run-omp.sh … -- OMP_FLAGS...` forwards the flags to omp before the prompt, and the ledger records them as `omp_args`. omp validates them. The wrapper refuses, with exit 2 and the wrapper option to use, only the flags it sets itself or controls through its own options: `--print`, `--mode`, `--cwd`, `--session-dir`, `--no-session`, `--continue`, `--resume`, `--restore`, `--model`, `--provider`, `--thinking`, `--max-time`, `--config`, `--approval-mode`, `--wait-async`, `--profile`, short forms containing `-p`, `-c` or `-r`, and a second `--`. Anything before `--` that the wrapper does not know is still a usage error.
+
+**Why:** the wrapper had rejected every unknown argument since it was written, as a shell-script default; no decision recorded a reason. That meant each omp flag the skill had not anticipated needed a wrapper change first. The case that raised it: a user whose global config sets `tier.openai: priority` could not ask a delegated run for standard processing with `--service-tier`, only through a `--config` overlay. omp already rejects an unknown flag or bad value before sending a prompt (exit 2, `Error: unknown flag: …` or `Invalid --service-tier value`, checked by the free tier), so re-validating in the wrapper adds nothing, and pass-through brings headless runs closer to the TUI (decision 6). The owned flags stay refused because overriding them would break the record: `--mode text` empties the summary, `--no-session` or `--session-dir` loses the transcript, `--model` skips bare-ID resolution and the ledger's model fields, and `--profile` would make the model lookups read a different profile than the run.
+
+**Trade-off:** decision 7's ban on loosening approval (`--auto-approve`, `--plan-yolo`) and on capability-reducing flags (`--no-tools`) now rests on SKILL.md, not on the wrapper having no way to pass them. The ledger's `omp_args` makes any such run visible. Refusing them in code was considered and left out, because a user can authorize them for a task.
+
+**Revisit if:** agents pass flags decision 7 rules out without authorization, or a passed-through flag is found to break the record in a way the owned list misses.

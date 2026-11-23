@@ -125,13 +125,13 @@ scripts/verify-skill.sh openai-codex/gpt-6-luna:low  # after every omp upgrade: 
 scripts/verify-skill.sh --probe subagent openai-codex/gpt-6-luna:low  # rerun one probe
 ```
 
-**Free tier** (`scripts/test-offline.sh`, 126 checks). Run it after any skill edit. It covers:
+**Free tier** (`scripts/test-offline.sh`, 135 checks). Run it after any skill edit. It covers:
 
 - `summarize-events.jq` against fixtures in `tests/fixtures/events/`. Six are trimmed events from real omp 18.10.3 runs, with local paths and provider response IDs removed: a normal run, a deadline, a refused tool, an inline subagent, a background subagent, and a backgrounded bash command. The rest are edge cases: a final `stop` that still carries a tool call, `pause_turn`, a missing `agent_end`, a stream that stops after a non-terminal `agent_end`, a second run in one stream, an answer followed by an addendum, partial attempts before a recovered answer, a narration-only answer, empty text and empty text blocks, a last loop with no message, odd records, a truncated stream, patch-format edits, a session transcript, and a failed subagent.
 - `report.sh` against a ledger fixture with malformed lines, non-ISO dates, non-numeric fields, read-only and unexpected refusals, ordinary tool errors, and background jobs, and against a small ledger where only the background jobs nobody waited for count as problems.
 - `run-omp.sh` against a stub `omp` on `PATH`:
   - umask and launch directory;
-  - the flags it passes, including the typed line that names the task file, the background-job and memory overlay, `--config`, `--read-only`, `--no-async` and `--wait-async`, `--memory`, `--resume`, and `--no-record`;
+  - the flags it passes, including the typed line that names the task file, the background-job and memory overlay, `--config`, `--read-only`, `--no-async` and `--wait-async`, `--memory`, `--resume`, `--no-record`, omp flags passed through after `--` (forwarded before the prompt and recorded), and exit 2 for the flags the wrapper owns;
   - model selection: `USE_OMP_MODEL`, omp's default role, bare IDs resolved by `modelProviderOrder`, and exit 2 for an ambiguous or unknown ID;
   - the ledger line, `final_error` for a launch failure and for a nonzero exit after assistant messages, `answer.md` (every answer message, or the last message when there is none), `exit.txt` written last, the dropped progress events, and private record files;
   - TERM handling and usage errors.
@@ -139,7 +139,7 @@ scripts/verify-skill.sh --probe subagent openai-codex/gpt-6-luna:low  # rerun on
 - omp CLI facts checked without sending a prompt:
   - the flags the skill uses and the `omp models --json` shape;
   - the setting IDs the overlay and model selection rely on;
-  - `--restore` and an invalid `--mode` exiting 2, and a missing `@file` exiting 1;
+  - `--restore`, an invalid `--mode`, an unknown flag, and a bad `--service-tier` value exiting before a prompt is sent, and a missing `@file` exiting 1;
   - an open stdin pipe holding print mode.
 
 **Live tier** (`scripts/verify-skill.sh <provider/model>`). Run it after every omp upgrade. It runs the free tier, checks the installed version against the one SKILL.md names, then makes six short model calls through `run-omp.sh` into a throwaway directory, with omp's memory turned off so earlier runs cannot answer a probe. The calls check that:

@@ -207,6 +207,27 @@ check "a missing --config file is a usage error" 'stub_run --config "$work/nope.
 stub_run --label "stub no-record" --no-record > /dev/null 2>&1
 check "--no-record uses --no-session and writes no ledger line" \
   'grep -qx "arg=--no-session" "$work/stub.log" && ! grep -q "stub no-record" "$stub_state/runs.jsonl"'
+check "with no omp flags after --, the ledger records an empty omp_args" \
+  'jq -e "select(.label == \"stub normal\") | .omp_args == []" "$stub_state/runs.jsonl" > /dev/null'
+stub_run --label "stub omp args" -- --service-tier default --no-lsp > /dev/null 2>&1
+check "omp flags after -- go to omp before the @prompt, in order, and the ledger records them" \
+  'grep -B3 "^arg=@/.*/prompt.md$" "$work/stub.log" | sed -n 1,3p | tr "\n" " " | grep -qxF "arg=--service-tier arg=default arg=--no-lsp " \
+   && jq -e "select(.label == \"stub omp args\") | .omp_args == [\"--service-tier\", \"default\", \"--no-lsp\"]" "$stub_state/runs.jsonl" > /dev/null'
+owned_rejected=yes
+for owned in '-p' '--print' '--mode text' '--mode=text' '--cwd /' '--session-dir /' '--no-session' '-c' '--continue' \
+  '-r x' '--resume x' '--resume=x' '--restore x' '-pc' '--model p/m' '--provider p' '--thinking high' '--max-time 1m' \
+  '--config x.yml' '--approval-mode yolo' '--wait-async' '--profile x' '--no-lsp --'; do
+  : > "$work/stub.log"
+  # Word splitting is wanted here: each entry is a flag and its value.
+  # shellcheck disable=SC2086
+  stub_run --label "stub owned" -- $owned > /dev/null 2> "$work/owned.err"; rc=$?
+  first=${owned%% *}; [ "$owned" = '--no-lsp --' ] && first=--
+  if [ "$rc" != 2 ] || [ -s "$work/stub.log" ] || ! grep -qF -- "${first%%=*}" "$work/owned.err"; then
+    owned_rejected="no ($owned: exit $rc)"; break
+  fi
+done
+check "flags the wrapper sets or has its own option for are refused after -- with exit 2, naming the flag, before omp runs" \
+  '[ "$owned_rejected" = yes ] || { echo "  $owned_rejected" >&2; false; }'
 # Background run-omp.sh itself (env execs bash), so $! is the wrapper's PID, not a subshell's.
 env PATH="$stub:$PATH" STUB_LOG="$work/stub.log" STUB_SLEEP=30 USE_OMP_STATE_DIR="$stub_state" \
   USE_OMP_SESSION_DIR="$work/stub-sessions" bash "$skill/scripts/run-omp.sh" --workspace "$repo" --model stub/stub \
@@ -346,9 +367,14 @@ if ! command -v omp > /dev/null; then
   skip "omp is not installed"
 else
   help=$(omp --help 2>&1)
-  for flag in --print --mode --cwd --model --thinking --session-dir --resume --no-session --config --approval-mode --max-time --wait-async; do
+  # The wrapper's own flags, the rest of the flags it refuses after --, and the documented pass-through example.
+  for flag in --print --mode --cwd --model --thinking --session-dir --resume --no-session --config --approval-mode --max-time --wait-async \
+    --continue --restore --provider --profile --service-tier; do
     check "omp --help lists $flag" 'printf "%s" "$help" | grep -q -- "$flag"'
   done
+  check "omp refuses an unknown flag and a bad --service-tier value before sending a prompt (pass-through relies on it)" \
+    '(cd "$work" && omp -p --no-session --no-such-flag x > /dev/null 2>&1; [ $? -ne 0 ]) \
+     && (cd "$work" && out=$(omp -p --no-session --service-tier no-such-tier x 2>&1); printf "%s" "$out" | grep -q "Invalid --service-tier")'
   check "omp models --json is an object with a models[] list of selector and id (the wrapper resolves bare IDs by id)" \
     'omp models --json 2> /dev/null | jq -e ".models | type == \"array\" and length > 0 and (.[0].selector | type == \"string\") and (.[0].id | type == \"string\")" > /dev/null'
   for key in async.enabled async.printWake bash.autoBackground.enabled memory.backend tools.approvalMode; do

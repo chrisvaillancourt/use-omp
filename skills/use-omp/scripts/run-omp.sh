@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Run one headless omp task, keep a durable record of it, and print a run summary.
 #
-# Usage: run-omp.sh --workspace DIR --prompt-file FILE [--model MODEL] [options]
+# Usage: run-omp.sh --workspace DIR --prompt-file FILE [--model MODEL] [options] [-- OMP_FLAGS...]
 #   --model MODEL      provider/model[:level], a bare model ID[:level], or an omp role (slow, @slow).
 #                      Default: $USE_OMP_MODEL, else omp's own `default` role. A bare ID that several
 #                      providers offer resolves by omp's modelProviderOrder setting, read in the workspace with
@@ -23,6 +23,12 @@
 #                      override the wrapper's own
 #   --resume ID        continue an earlier recorded run's omp session
 #   --no-record        disposable run: --no-session, temporary run directory, no ledger line
+#   -- OMP_FLAGS...    pass the rest to omp as flags, before the prompt, and record them in the ledger
+#                      (omp_args); omp validates them, for example `-- --service-tier default`. Flags the
+#                      wrapper sets or has its own option for (--print, --mode, --cwd, --session-dir,
+#                      --no-session, --continue, --resume, --restore, --model, --provider, --thinking,
+#                      --max-time, --config, --approval-mode, --wait-async, --profile) exit 2 and name the
+#                      wrapper option to use instead
 #
 # Records (override with environment variables):
 #   USE_OMP_SESSION_DIR  omp transcripts; default <omp sessions root>/--agent-delegations--, which
@@ -47,7 +53,7 @@ die() { echo "run-omp.sh: $*" >&2; exit 2; }
 need() { [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"; }
 
 workspace= model= prompt_file= thinking= max_time=60m label= read_only=no resume= record=yes async_jobs=yes memory=no
-extra_configs=()
+extra_configs=() omp_args=()
 while [ $# -gt 0 ]; do
   case $1 in
     --workspace) need "$@"; workspace=$2; shift 2 ;;
@@ -64,8 +70,32 @@ while [ $# -gt 0 ]; do
     --memory) memory=yes; shift ;;
     --no-record) record=no; shift ;;
     -h|--help) usage; exit 0 ;;
-    *) die "unknown argument: $1 (see --help)" ;;
+    --) shift; omp_args=("$@"); break ;;
+    *) die "unknown argument: $1 (omp's own flags go after --; see --help)" ;;
   esac
+done
+# owned_flag ARG: why the wrapper refuses an omp flag after --, or nothing if omp may have it. These are the
+# flags the wrapper sets itself, or controls through its own options, so the record and summary stay right.
+owned_flag() {
+  case $1 in
+    --) echo "a second -- would turn the rest into messages" ;;
+    -p|--print|--mode|--mode=*|--session-dir|--session-dir=*|--no-session|--wait-async)
+      echo "the wrapper sets it (see --no-record and --no-async)" ;;
+    --cwd|--cwd=*) echo "use --workspace" ;;
+    -c|--continue|-r|-r=*|--resume|--resume=*|--restore|--restore=*) echo "use --resume" ;;
+    --model|--model=*|--provider|--provider=*) echo "use --model" ;;
+    --thinking|--thinking=*) echo "use --thinking" ;;
+    --max-time|--max-time=*) echo "use --max-time" ;;
+    --config|--config=*) echo "use --config" ;;
+    --approval-mode|--approval-mode=*) echo "use --read-only, or set tools.approvalMode in a --config overlay" ;;
+    --profile|--profile=*) echo "set OMP_PROFILE instead, so the wrapper's model lookups use the same profile" ;;
+    --*) ;;
+    -*[pcr]*) echo "it includes -p, -c or -r, which the wrapper controls" ;;
+  esac
+}
+for arg in ${omp_args[@]+"${omp_args[@]}"}; do
+  why=$(owned_flag "$arg")
+  [ -z "$why" ] || die "omp flag $arg is not allowed after --: $why"
 done
 [ -n "$workspace" ] && [ -n "$prompt_file" ] || { usage >&2; exit 2; }
 [ -d "$workspace" ] || die "workspace is not a directory: $workspace"
@@ -164,6 +194,7 @@ if [ "$record" = yes ]; then
 else
   args+=(--no-session)
 fi
+args+=(${omp_args[@]+"${omp_args[@]}"})
 
 started=$(date -u +%Y-%m-%dT%H:%M:%SZ); start_s=$(date +%s)
 umask "$caller_umask"
@@ -221,7 +252,8 @@ if [ "$record" = yes ]; then
     --arg started "$started" --argjson duration "$((end_s - start_s))" --argjson exit "$rc" \
     --arg label "$label" --arg workspace "$workspace" --arg model "$model" --arg thinking "$thinking" \
     --arg model_requested "$model_requested" --arg model_source "$model_source" --arg memory "$memory" \
-    --arg read_only "$read_only" --arg async_jobs "$async_jobs" --argjson extra_configs "$(printf '%s\n' ${extra_configs[@]+"${extra_configs[@]}"} | jq -R . | jq -s 'map(select(. != ""))')" --arg resumed "$resume" --arg max_time "$max_time" \
+    --arg read_only "$read_only" --arg async_jobs "$async_jobs" --argjson extra_configs "$(printf '%s\n' ${extra_configs[@]+"${extra_configs[@]}"} | jq -R . | jq -s 'map(select(. != ""))')" \
+    --argjson omp_args "$(if [ ${#omp_args[@]} -gt 0 ]; then printf '%s\0' "${omp_args[@]}" | jq -Rs 'split("\u0000")[:-1]'; else echo '[]'; fi)" --arg resumed "$resume" --arg max_time "$max_time" \
     --arg omp_version "$(omp --version 2> /dev/null)" --arg run_dir "$run_dir" --arg session_file "$session_file" \
     --arg caller_session "${CLAUDE_CODE_SESSION_ID:-}" --arg caller_cwd "$PWD" \
     '$s[0] as $s | {
@@ -229,7 +261,7 @@ if [ "$record" = yes ]; then
       model: ($s.final_model // $s.models[0]? // ($model | select(. != "")) // null),
       model_requested: ($model_requested | select(. != "") // null), model_source: $model_source,
       thinking: ($thinking | select(. != "") // null), read_only: ($read_only == "yes"), async: ($async_jobs == "yes"),
-      memory_off: ($memory == "no"), extra_configs: $extra_configs,
+      memory_off: ($memory == "no"), extra_configs: $extra_configs, omp_args: $omp_args,
       resumed_session: ($resumed | select(. != "") // null), max_time: $max_time, omp_version: $omp_version,
       exit: $exit, looks_complete: $s.looks_complete, final_stop_reason: $s.final_stop_reason,
       final_error: ($s.final_error // null | if . == null then null else .[0:300] end),
