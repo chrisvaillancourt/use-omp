@@ -373,8 +373,8 @@ else
     check "omp --help lists $flag" 'printf "%s" "$help" | grep -q -- "$flag"'
   done
   check "omp refuses an unknown flag and a bad --service-tier value before sending a prompt (pass-through relies on it)" \
-    '(cd "$work" && omp -p --no-session --no-such-flag x > /dev/null 2>&1; [ $? -ne 0 ]) \
-     && (cd "$work" && out=$(omp -p --no-session --service-tier no-such-tier x 2>&1); printf "%s" "$out" | grep -q "Invalid --service-tier")'
+    '(cd "$work" && omp -p --no-session --no-such-flag x < /dev/null > /dev/null 2>&1; [ $? -ne 0 ]) \
+     && (cd "$work" && out=$(omp -p --no-session --service-tier no-such-tier x < /dev/null 2>&1); printf "%s" "$out" | grep -q "Invalid --service-tier")'
   check "omp models --json is an object with a models[] list of selector and id (the wrapper resolves bare IDs by id)" \
     'omp models --json 2> /dev/null | jq -e ".models | type == \"array\" and length > 0 and (.[0].selector | type == \"string\") and (.[0].id | type == \"string\")" > /dev/null'
   for key in async.enabled async.printWake bash.autoBackground.enabled memory.backend tools.approvalMode; do
