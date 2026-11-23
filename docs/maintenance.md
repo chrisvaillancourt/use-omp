@@ -78,3 +78,17 @@ The ledger answers most questions directly. For runs launched without the wrappe
 - The wrapper cannot forward INT when it was started as a background job; cancel with TERM.
 - omp's logs do not list the loaded skills, tools, or extensions. To check a capability, ask the child and confirm with a tool call in the events.
 - The skill was verified on macOS with zsh and bash 3.2 tooling. The scripts avoid GNU-only flags, but Linux has not been exercised.
+- omp flags passed after `--` are checked against the wrapper's owned list token by token, values included, so a value that looks like an owned flag is refused ([decision 19](decisions.md#19-other-omp-flags-pass-through-after----the-wrapper-refuses-only-the-ones-it-owns)).
+
+## Open follow-ups
+
+Known tech debt, each with its disposition and what should trigger the work. Add a row when you defer something, and delete it when it is done (record the outcome in the commit, or in the decision or audit it touches). The [audit's follow-ups](2026-10-13-audit.md#follow-ups) keep the history of earlier items.
+
+| Item | Disposition | Trigger |
+|---|---|---|
+| `check_exit_predicate` in `scripts/verify-skill.sh` derives the expected exit from `final_stop_reason` alone. A run whose length-stop recovery gives up exits 1 while its last `message_end` still says `length`, so the check would fail a correctly incomplete run. | **Defer** | A probe or a real run reaches that case; then also accept exit 1 when `final_stop_reason` is `length`. |
+| The pass-through denylist refuses a flag value that looks like an owned flag (`-- --append-system-prompt -p`). | **Defer** | Someone needs such a value. Fix by skipping the token after an omp flag that takes a value, from a list generated from `omp --help` (`--flag=<value>`), and add an offline check. |
+| Exit 2 means either a wrapper usage error or a flag omp rejected after `--`. | **Defer** | A caller needs to tell them apart without reading `final_error`. Option: write no run record for wrapper usage errors (already true) and document that a recorded run with exit 2 is omp's. |
+| A separate review workflow keeps its own copy of the omp launch, without the completion checks and with `--no-session`. | **Defer**, owned by that workflow | Next change to that workflow: switch it to `run-omp.sh`. |
+| ShellCheck reports 17 SC1007 warnings (`var= value` empty assignments and `CDPATH= cd`) and 4 SC2034 warnings (variables used only inside `check` eval strings). All are false positives. | **Skip** unless ShellCheck is added to the free tier | Adding ShellCheck to `scripts/test-offline.sh`: then write `var=''` and add `# shellcheck disable=SC2034` where needed, so real warnings stand out. |
+| A local branch, `skill-defaults-and-publish`, has no commits beyond `main`. | **Do** when convenient (local only, never pushed) | Next local cleanup: `git branch -d skill-defaults-and-publish`. |

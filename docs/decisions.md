@@ -202,4 +202,6 @@ Every live probe runs with memory off, which is now the wrapper's default (decis
 
 **Trade-off:** decision 7's ban on loosening approval (`--auto-approve`, `--plan-yolo`) and on capability-reducing flags (`--no-tools`) now rests on SKILL.md, not on the wrapper having no way to pass them. The ledger's `omp_args` makes any such run visible. Refusing them in code was considered and left out, because a user can authorize them for a task.
 
+**Limitations:** the denylist checks every token after `--`, values included, so a flag value that looks like an owned flag (`--append-system-prompt -p`) is refused; telling values from flags would mean modeling omp's flag arity. Exit 2 means either a wrapper usage error or a flag omp rejected; `final_error` and stderr say which. Both are tracked in [maintenance.md](maintenance.md#open-follow-ups).
+
 **Revisit if:** agents pass flags decision 7 rules out without authorization, or a passed-through flag is found to break the record in a way the owned list misses.
