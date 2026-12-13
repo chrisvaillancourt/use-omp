@@ -101,7 +101,7 @@ check "installed omp ($installed) matches the version SKILL.md was verified agai
   '[ "$installed" = "$verified_version" ]'
 # Strip a trailing :<thinking level> the way omp does; other colons belong to the model ID.
 case ${model##*:} in
-  off|minimal|low|medium|high|xhigh|max|auto) selector=${model%:*} ;;
+  off|minimal|low|medium|high|xhigh|max|persistent|auto) selector=${model%:*} ;;
   *) selector=$model ;;
 esac
 check "omp models --json is an object with a models[].selector list containing $selector" \
@@ -160,9 +160,9 @@ if want approval; then
   fi
 fi
 
-# 5. Subagents run as background jobs and the run waits for them: the wrapper keeps async on and passes
-#    --wait-async, so the subagent finishes and its result wakes the parent before exit (without the wait,
-#    print mode cancels it; see docs/decisions.md).
+# 5. Subagents run as background jobs and the run waits for them: the wrapper keeps background jobs on and passes
+#    --wait-async, so the subagent finishes and its result wakes the parent before exit (with no wait, as under
+#    async.printWake: false, print mode cancels it; see docs/decisions.md).
 if want subagent; then
   run subagent "Call your task tool exactly once to start one subagent with this assignment: run the shell command \`sleep 10; echo SUBAGENT-FINISHED\` with bash, then reply with the single word SUBAGENT-DONE. Do not call any wait tool. Once you have the subagent's result, reply with the word it returned." --max-time 4m
   if [ "$(field subagent .subagent_tasks)" = 0 ]; then
@@ -174,7 +174,7 @@ if want subagent; then
   fi
 fi
 
-# 6. Long bash commands go to the background after 60 seconds (bash.autoBackground), and the run waits for
+# 6. Long bash commands go to the background after omp's fixed 60-second foreground window, and the run waits for
 #    them (--wait-async), so the output still reaches the answer.
 if want bash; then
   run bash "Run exactly this shell command with your bash tool: sleep 65; echo BASH-FINISHED. Then reply with its output only." --max-time 4m

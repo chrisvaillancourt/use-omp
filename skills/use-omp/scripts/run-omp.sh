@@ -7,16 +7,17 @@
 #                      providers offer resolves by omp's modelProviderOrder setting, read in the workspace with
 #                      any --config overlays; with no order set, or an ID omp does not list, the wrapper exits 2
 #                      and names the candidates.
-#   --thinking LEVEL   off|minimal|low|medium|high|xhigh|max|auto (default: omp's own resolution)
+#   --thinking LEVEL   off|minimal|low|medium|high|xhigh|max|persistent|auto (default: omp's own resolution;
+#                      persistent only on models that support it)
 #   --max-time DUR     omp deadline, e.g. 600, 10m, 1h (default 60m)
 #   --label TEXT       short purpose, recorded in the ledger and the run directory name
 #   --read-only        opt-in: add --approval-mode always-ask, which refuses bash, eval, edits, MCP tools
 #                      and subagents, so the child cannot run tests or reproduce issues
-#   --no-async         run subagents and long bash commands inline: a config overlay sets async.enabled and
-#                      bash.autoBackground.enabled to false, so each blocks the child until it finishes. By
-#                      default the wrapper keeps omp's background jobs, as the TUI does, and passes
+#   --allow-async      accepted and changes nothing. The wrapper keeps omp's background jobs (subagents, and
+#                      bash or eval calls still running after 60 seconds), as the TUI does, and passes
 #                      --wait-async, so print mode waits for them and wakes the child with each result (up to
-#                      --max-time) instead of cancelling them at exit. --allow-async is accepted for the default.
+#                      --max-time) instead of cancelling them at exit. --no-async exits 2: omp 19.4.10 removed
+#                      the settings that ran these jobs inline.
 #   --memory           keep omp's memory setting; by default the overlay sets memory.backend to off, so the
 #                      run neither reads nor adds to a memory bank and its answer is independent of earlier runs
 #   --config FILE      add an omp config overlay for this run (repeatable); later overlays win, so these
@@ -52,7 +53,7 @@ usage() { awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' 
 die() { echo "run-omp.sh: $*" >&2; exit 2; }
 need() { [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"; }
 
-workspace= model= prompt_file= thinking= max_time=60m label= read_only=no resume= record=yes async_jobs=yes memory=no
+workspace= model= prompt_file= thinking= max_time=60m label= read_only=no resume= record=yes memory=no
 extra_configs=() omp_args=()
 while [ $# -gt 0 ]; do
   case $1 in
@@ -65,8 +66,9 @@ while [ $# -gt 0 ]; do
     --resume) need "$@"; resume=$2; shift 2 ;;
     --config) need "$@"; [ -f "$2" ] || die "config overlay not found: $2"; extra_configs+=("$(CDPATH= cd -- "$(dirname "$2")" && pwd)/$(basename "$2")"); shift 2 ;;
     --read-only) read_only=yes; shift ;;
-    --no-async) async_jobs=no; shift ;;
-    --allow-async) async_jobs=yes; shift ;;
+    --no-async) die "--no-async is gone: omp 19.4.10 removed the settings that ran subagents and long bash commands \
+inline. Background jobs stay on and the run waits for them (--wait-async); drop the flag" ;;
+    --allow-async) shift ;;
     --memory) memory=yes; shift ;;
     --no-record) record=no; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -80,7 +82,7 @@ owned_flag() {
   case $1 in
     --) echo "a second -- would turn the rest into messages" ;;
     -p|--print|--mode|--mode=*|--session-dir|--session-dir=*|--no-session|--wait-async)
-      echo "the wrapper sets it (see --no-record and --no-async)" ;;
+      echo "the wrapper sets it (see --no-record)" ;;
     --cwd|--cwd=*) echo "use --workspace" ;;
     -c|--continue|-r|-r=*|--resume|--resume=*|--restore|--restore=*) echo "use --resume" ;;
     --model|--model=*|--provider|--provider=*) echo "use --model" ;;
@@ -123,7 +125,7 @@ resolve_model() {
   local spec=$1 base=$1 level= catalog candidates count order pick
   case $spec in */*|@*|'*'|'*:'*) printf '%s' "$spec"; return ;; esac
   case ${spec##*:} in
-    off|minimal|low|medium|high|xhigh|max|auto) [ "$spec" != "${spec%:*}" ] && base=${spec%:*} level=${spec##*:} ;;
+    off|minimal|low|medium|high|xhigh|max|persistent|auto) [ "$spec" != "${spec%:*}" ] && base=${spec%:*} level=${spec##*:} ;;
   esac
   catalog=$(omp_lookup models --json)
   candidates=$(printf '%s' "$catalog" | jq -r --arg id "$base" '.models[]? | select((.id // "" | ascii_downcase) == ($id | ascii_downcase)) | .selector')
@@ -177,12 +179,12 @@ args=(-p --cwd "$workspace" --mode json --max-time "$max_time")
 [ -n "$thinking" ] && args+=(--thinking "$thinking")
 [ "$read_only" = yes ] && args+=(--approval-mode always-ask)
 # Background jobs stay on, as in the TUI; --wait-async keeps print mode alive until they finish and wakes the
-# run with each result (bounded by --max-time), instead of cancelling them at exit. --no-async runs them inline.
-[ "$async_jobs" = yes ] && args+=(--wait-async)
+# run with each result (bounded by --max-time), instead of cancelling them at exit. Since omp 19.5.1 it also
+# holds the run for `cmd &` shell jobs that have a finite deadline.
+args+=(--wait-async)
 # The wrapper's overlay goes first, so the caller's --config overlays (merged in order) override it.
 overlay=
-[ "$async_jobs" = no ] && overlay='async:\n  enabled: false\nbash:\n  autoBackground:\n    enabled: false\n'
-[ "$memory" = no ] && overlay="${overlay}memory:\n  backend: off\n"
+[ "$memory" = no ] && overlay="memory:\n  backend: off\n"
 if [ -n "$overlay" ]; then
   printf '%b' "$overlay" > "$run_dir/omp-overlay.yml"
   args+=(--config "$run_dir/omp-overlay.yml")
@@ -252,7 +254,7 @@ if [ "$record" = yes ]; then
     --arg started "$started" --argjson duration "$((end_s - start_s))" --argjson exit "$rc" \
     --arg label "$label" --arg workspace "$workspace" --arg model "$model" --arg thinking "$thinking" \
     --arg model_requested "$model_requested" --arg model_source "$model_source" --arg memory "$memory" \
-    --arg read_only "$read_only" --arg async_jobs "$async_jobs" --argjson extra_configs "$(printf '%s\n' ${extra_configs[@]+"${extra_configs[@]}"} | jq -R . | jq -s 'map(select(. != ""))')" \
+    --arg read_only "$read_only" --argjson extra_configs "$(printf '%s\n' ${extra_configs[@]+"${extra_configs[@]}"} | jq -R . | jq -s 'map(select(. != ""))')" \
     --argjson omp_args "$(if [ ${#omp_args[@]} -gt 0 ]; then printf '%s\0' "${omp_args[@]}" | jq -Rs 'split("\u0000")[:-1]'; else echo '[]'; fi)" --arg resumed "$resume" --arg max_time "$max_time" \
     --arg omp_version "$(omp --version 2> /dev/null)" --arg run_dir "$run_dir" --arg session_file "$session_file" \
     --arg caller_session "${CLAUDE_CODE_SESSION_ID:-}" --arg caller_cwd "$PWD" \
@@ -260,7 +262,7 @@ if [ "$record" = yes ]; then
       started: $started, duration_s: $duration, label: $label, workspace: $workspace,
       model: ($s.final_model // $s.models[0]? // ($model | select(. != "")) // null),
       model_requested: ($model_requested | select(. != "") // null), model_source: $model_source,
-      thinking: ($thinking | select(. != "") // null), read_only: ($read_only == "yes"), async: ($async_jobs == "yes"),
+      thinking: ($thinking | select(. != "") // null), read_only: ($read_only == "yes"), async: true,
       memory_off: ($memory == "no"), extra_configs: $extra_configs, omp_args: $omp_args,
       resumed_session: ($resumed | select(. != "") // null), max_time: $max_time, omp_version: $omp_version,
       exit: $exit, looks_complete: $s.looks_complete, final_stop_reason: $s.final_stop_reason,

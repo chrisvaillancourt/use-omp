@@ -1,9 +1,10 @@
-# Summarize an omp `--mode json` event file (verified against omp 19.0.0).
+# Summarize an omp `--mode json` event file (verified against omp 19.6.0).
 # Usage: jq -s -f summarize-events.jq events.jsonl                     # the summary, as JSON
 #        jq -rs --arg output answer -f summarize-events.jq events.jsonl  # the answer text, as run-omp.sh writes answer.md
 # A truncated final line makes jq fail; a stream cut at a line boundary shows agent_end_seen: false.
 # primary_cost_usd covers the primary agent. subagent_cost_usd adds direct subagents that returned inline
-# (async off); nested and background subagents and the advisor report their spend elsewhere.
+# (async off before omp 19.4.10, or an agent with `blocking: true`); nested and background subagents and
+# the advisor report their spend elsewhere.
 def text_of: [.content[]? | select(.type == "text") | .text // ""] | add // "";
 def assistant: select(.type == "message_end" and .message.role? == "assistant") | .message;
 # What a user sees as a message's answer: its text blocks, plus thinking blocks marked `narration`, which
@@ -16,14 +17,23 @@ def answer_text: [.content[]? | if .type == "text" then .text // ""
 def answer_message: .stopReason == "stop" and (.stopDetails.type? != "pause_turn")
   and ([.content[]? | select(.type == "toolCall")] | length) == 0 and (answer_text | length) > 0;
 # Best-effort targets of a write/edit/ast_edit call: `path`, `paths` (may be globs or directories),
-# or the file headers inside a patch-style `input` (hashline `[path#TAG]`, apply_patch `*** ... File: path`).
+# or the file headers inside a patch-style `input`: sloppy `@@:open path` (the default edit mode since
+# omp 19.5.0), hashline `[path#TAG]`, apply_patch `*** ... File: path`.
 def write_targets:
   if .args.path? then .args.path
   elif .args.paths? then .args.paths[]
   elif (.args.input? | type) == "string" then
-    ([.args.input | scan("(?m)^\\[([^#\\]\\n]+)#"), scan("(?m)^\\*\\*\\* (?:Add|Update|Delete) File: ([^\\n]+)") | .[0]]
+    ([.args.input | scan("(?m)^@@:open[ \\t]+([^\\n]*[^\\s])"), scan("(?m)^\\[([^#\\]\\n]+)#"),
+        scan("(?m)^\\*\\*\\* (?:Add|Update|Delete) File: ([^\\n]+)") | .[0]]
       | if length > 0 then .[] else "?" end)
   else "?" end;
+# Background jobs a tool result started: a call still running after the foreground window (`details.async`,
+# state `running`: a task subagent, or a bash or eval call moved to the background), and shell jobs a bash
+# command left running with `cmd &` (`details.backgroundJobs`, omp 19.4.10 and later). A job ID seen twice
+# counts once.
+def started_jobs:
+  [(.result.details.async? | objects | select(.state == "running") | {id: .jobId, type: (.type // "?")}),
+   (.result.details.backgroundJobs? | arrays | .[] | objects | {id, type: "bash"})][];
 [.[] | objects | select((.type | type) == "string")] as $events
 | [$events[] | select(.type == "tool_execution_end" and .isError == true) | .toolCallId] as $failed
 | [$events[] | assistant] as $msgs
@@ -37,6 +47,8 @@ def write_targets:
 | ($last_end != null and $last_end.isTerminal != false) as $agent_end_seen
 | ([$events[($last_start + 1):][] | assistant] | last) as $final
 | ($final // {} | answer_text) as $final_text
+| ([$events[] | select(.type == "tool_execution_end") | started_jobs]
+    | [(map(select(.id != null)) | unique_by(.id) | .[]), (.[] | select(.id == null))]) as $jobs
 | if $ARGS.named.output == "answer" then
     # Every answer message, in order; with none (a run cut off mid-tool), the last message's text.
     (if ($answers | length) > 0 then $answers | join("\n\n") else ($msgs | last // {} | answer_text) end)
@@ -60,14 +72,10 @@ def write_targets:
       | select(.toolCallId as $id | $failed | index($id) | not)
       | write_targets] | unique),
     subagent_tasks: ([$events[] | select(.type == "tool_execution_start" and .toolName == "task")] | length),
-    # Tool calls that started background jobs: task subagents (async.enabled) and bash commands moved to
-    # the background (bash.autoBackground). Print mode cancels jobs still running when the primary turn
-    # ends, so a nonzero count means checking that their results arrived.
-    background_jobs: ([$events[] | select(.type == "tool_execution_end")
-      | .result.details.async? | objects | select(.state == "running")] | length),
-    background_job_types: ([$events[] | select(.type == "tool_execution_end")
-      | .result.details.async? | objects | select(.state == "running") | .type // "?"]
-      | group_by(.) | map({key: .[0], value: length}) | from_entries),
+    # Background jobs (started_jobs). Print mode without --wait-async cancels jobs still running when the
+    # primary turn ends, so a nonzero count means checking that their results arrived.
+    background_jobs: ($jobs | length),
+    background_job_types: ($jobs | map(.type) | group_by(.) | map({key: .[0], value: length}) | from_entries),
     subagent_cost_usd: ([$events[] | select(.type == "tool_execution_end" and .toolName == "task")
       | .result.details.results[]? | .usage.cost.total // 0] | add // 0),
     subagent_failures: ([$events[] | select(.type == "tool_execution_end" and .toolName == "task")

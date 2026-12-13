@@ -37,11 +37,19 @@ expect deadline '.looks_complete == false and .assistant_messages == 0 and .fina
 expect approval '.looks_complete and ([.tool_errors[] | select(.error | test("requires approval"))] | length) >= 1' \
   "a refused bash call under always-ask shows in tool_errors while the run looks complete"
 expect subagent '.subagent_tasks >= 1 and .background_jobs == 0 and .subagent_failures == 0 and .subagent_cost_usd > 0' \
-  "an inline subagent (async off) reports its cost and no background jobs"
+  "an inline subagent (async off, omp before 19.4.10) reports its cost and no background jobs"
 expect background-job '.background_jobs == 1 and .background_job_types.task == 1 and .looks_complete == false' \
   "a background subagent is counted, and a run that ended on a non-terminal agent_end awaiting it is not complete"
 expect bash-background '.background_jobs == 1 and .background_job_types.bash == 1' \
   "a backgrounded bash command is counted"
+expect bash-shell-job '.background_jobs == 1 and .background_job_types.bash == 1 and .looks_complete' \
+  "a shell job the child started with cmd & (details.backgroundJobs, omp 19.6.0) is counted"
+jobs_of() { cat "$@" | jq -s -c -f "$skill/scripts/summarize-events.jq" | jq -c '[.background_jobs, .background_job_types]'; }
+check "a promoted bash command and a cmd & shell job count as two jobs; one job ID seen twice counts once" \
+  '[ "$(jobs_of "$fixtures/events/bash-background.jsonl" "$fixtures/events/bash-shell-job.jsonl")" = "[2,{\"bash\":2}]" ] \
+   && [ "$(jobs_of "$fixtures/events/bash-shell-job.jsonl" "$fixtures/events/bash-shell-job.jsonl")" = "[1,{\"bash\":1}]" ]'
+expect edit-sloppy '.write_targets == ["notes.txt"]' \
+  "a sloppy-mode edit (omp 19.5.0's default, @@:open path) names its file"
 expect edge-stop-with-toolcall '.looks_complete == false' "a stop that still carries a tool call is not final"
 expect edge-pause-turn '.looks_complete == false' "a pause_turn stop is not final"
 expect edge-no-agent-end '.looks_complete == false and .agent_end_seen == false' "a stream without agent_end is not complete"
@@ -169,10 +177,7 @@ check "the default deadline is 60m, recorded in the ledger" \
   'grep -A1 -x "arg=--max-time" "$work/stub.log" | tail -1 | grep -qx "arg=60m" \
    && jq -e "select(.label == \"stub normal\") | .max_time == \"60m\"" "$stub_state/runs.jsonl" > /dev/null'
 check "wrapper adds no approval flag without --read-only" '! grep -q "approval-mode" "$work/stub.log"'
-async_overlay=$(printf "async:\n  enabled: false\nbash:\n  autoBackground:\n    enabled: false")
 memory_overlay=$(printf "memory:\n  backend: off")
-both_overlays="$async_overlay
-$memory_overlay"
 check "by default the overlay turns off only memory, and the wrapper keeps background jobs and waits for them (--wait-async)" \
   '[ "$(cat "$(overlay_file)")" = "$memory_overlay" ] && grep -qx "arg=--wait-async" "$work/stub.log"'
 check "the ledger records that the wrapper turned memory off" \
@@ -184,18 +189,17 @@ check "the ledger line carries the caller and the summary" \
 check "record files are private" '[ "$(ls -l "$stub_state/runs.jsonl" | cut -c1-10)" = "-rw-------" ]'
 stub_run --label "stub read-only" --read-only > /dev/null 2>&1
 check "--read-only adds --approval-mode always-ask" 'grep -qx "arg=always-ask" "$work/stub.log"'
-stub_run --label "stub no-async" --no-async > /dev/null 2>&1
-check "--no-async turns off async subagents, bash auto-backgrounding, and memory, without --wait-async, and the ledger says so" \
-  '[ "$(cat "$(overlay_file)")" = "$both_overlays" ] && ! grep -qx "arg=--wait-async" "$work/stub.log" \
-   && jq -e "select(.label == \"stub no-async\") | .async == false" "$stub_state/runs.jsonl" > /dev/null'
+: > "$work/stub.log"
+stub_run --label "stub no-async" --no-async > /dev/null 2> "$work/no-async.err"; rc=$?
+check "--no-async is refused with exit 2 before omp starts, and the message names the flag and omp 19.4.10" \
+  '[ "$rc" = 2 ] && [ ! -s "$work/stub.log" ] && grep -q -- "--no-async" "$work/no-async.err" && grep -q "19.4.10" "$work/no-async.err"'
 stub_run --label "stub allow-async" --allow-async > /dev/null 2>&1
 check "--allow-async is accepted and means the default" \
   '[ "$(cat "$(overlay_file)")" = "$memory_overlay" ] && grep -qx "arg=--wait-async" "$work/stub.log"'
-stub_run --label "stub no-async memory" --no-async --memory > /dev/null 2>&1
-check "--memory leaves omp's memory setting alone" \
-  '[ "$(cat "$(overlay_file)")" = "$async_overlay" ] && jq -e "select(.label == \"stub no-async memory\") | .memory_off == false" "$stub_state/runs.jsonl" > /dev/null'
 : > "$work/stub.log"; stub_run --label "stub memory" --memory > /dev/null 2>&1
-check "--memory alone passes no overlay" 'grep -qx "pwd=$repo" "$work/stub.log" && ! grep -qx "arg=--config" "$work/stub.log"'
+check "--memory passes no overlay, still passes --wait-async, and the ledger says memory stayed on" \
+  'grep -qx "pwd=$repo" "$work/stub.log" && ! grep -qx "arg=--config" "$work/stub.log" && grep -qx "arg=--wait-async" "$work/stub.log" \
+   && jq -e "select(.label == \"stub memory\") | .memory_off == false and .async == true" "$stub_state/runs.jsonl" > /dev/null'
 stub_run --label "stub resume" --resume stub-session > /dev/null 2>&1
 check "--resume passes the session ID with the session dir" 'grep -A1 -x "arg=--resume" "$work/stub.log" | tail -1 | grep -qx "arg=stub-session"'
 printf 'memory:\n  backend: mnemopi\n' > "$work/extra.yml"
@@ -255,10 +259,10 @@ STUB_EVENTS="$fixtures/events/edge-stop-with-toolcall.jsonl" stub_run --label "s
 check "with no turn-ending message (cut off mid-tool), answer.md falls back to the last message's text" \
   'f="$(jq -r .run_dir "$work/cutoff.summary.json")/answer.md"; [ -s "$f" ] && [ "$(cat "$f")" = "$(jq -rs "[.[] | select(.type == \"message_end\")] | last | .message.content[] | select(.type == \"text\") | .text" "$fixtures/events/edge-stop-with-toolcall.jsonl")" ]'
 STUB_EVENTS="$fixtures/events/edge-answer-addendum.jsonl" STUB_EXIT=1 \
-  STUB_STDERR="Error: --max-time reached before the run ended; any running jobs were cancelled." \
+  STUB_STDERR="Error: --max-time reached before the run ended; unfinished holding jobs were cancelled." \
   stub_run --label "stub late failure" > "$work/late.summary.json" 2> /dev/null
 check "a nonzero exit after assistant messages takes final_error from stderr's Error: line" \
-  'jq -e ".final_error == \"Error: --max-time reached before the run ended; any running jobs were cancelled.\"" "$work/late.summary.json" > /dev/null'
+  'jq -e ".final_error == \"Error: --max-time reached before the run ended; unfinished holding jobs were cancelled.\"" "$work/late.summary.json" > /dev/null'
 check "exit.txt is written after the summary and answer, so a waiter on it reads finished records" \
   'awk "/^[^#]*\"\\\$run_dir\\/exit.txt\"/ { e = NR } /> \"\\\$run_dir\\/(answer.md|summary.json|ledger-line.json)\"/ { w = NR } END { exit !(e > w && w > 0) }" "$skill/scripts/run-omp.sh"'
 check "usage errors exit 2" 'bash "$skill/scripts/run-omp.sh" --workspace > /dev/null 2>&1; [ $? = 2 ]'
@@ -377,7 +381,7 @@ else
      && (cd "$work" && out=$(omp -p --no-session --service-tier no-such-tier x < /dev/null 2>&1); printf "%s" "$out" | grep -q "Invalid --service-tier")'
   check "omp models --json is an object with a models[] list of selector and id (the wrapper resolves bare IDs by id)" \
     'omp models --json 2> /dev/null | jq -e ".models | type == \"array\" and length > 0 and (.[0].selector | type == \"string\") and (.[0].id | type == \"string\")" > /dev/null'
-  for key in async.enabled async.printWake bash.autoBackground.enabled memory.backend tools.approvalMode; do
+  for key in async.printWake memory.backend tools.approvalMode; do
     check "setting $key exists (the wrapper's overlay and the skill rely on it)" 'omp config get "$key" > /dev/null 2>&1'
   done
   for key in modelProviderOrder modelRoles; do
