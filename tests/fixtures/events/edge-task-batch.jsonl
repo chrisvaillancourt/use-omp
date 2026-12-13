@@ -1,0 +1,8 @@
+{"type":"session","version":3,"id":"edge","cwd":"/work"}
+{"type":"agent_start"}
+{"type":"tool_execution_start","toolCallId":"1","toolName":"task","args":{"tasks":[{"agent":"task"},{"agent":"task"}]}}
+{"type":"tool_execution_end","toolCallId":"1","toolName":"task","isError":false,"result":{"content":[{"type":"text","text":"Spawned agents `Alpha`, `Beta`."}],"details":{"results":[],"async":{"state":"running","jobId":"Alpha","jobIds":["Alpha","Beta"],"type":"task"}}}}
+{"type":"tool_execution_start","toolCallId":"2","toolName":"task","args":{"tasks":[{"agent":"task"}]}}
+{"type":"tool_execution_end","toolCallId":"2","toolName":"task","isError":false,"result":{"content":[{"type":"text","text":"Spawned agent `Gamma`."}],"details":{"results":[],"async":{"state":"running","jobId":"Gamma","type":"task"}}}}
+{"type":"message_end","message":{"role":"assistant","provider":"p","model":"m","stopReason":"stop","content":[{"type":"text","text":"done"}],"usage":{"totalTokens":10,"cost":{"total":0.001}}}}
+{"type":"agent_end"}

@@ -174,7 +174,8 @@ if want subagent; then
   fi
 fi
 
-# 6. Long bash commands go to the background after omp's fixed 60-second foreground window, and the run waits for
+# 6. Long bash commands go to the background after omp's 60-second foreground window (the most a call with the
+#    default 300-second timeout gets), and the run waits for
 #    them (--wait-async), so the output still reaches the answer.
 if want bash; then
   run bash "Run exactly this shell command with your bash tool: sleep 65; echo BASH-FINISHED. Then reply with its output only." --max-time 4m

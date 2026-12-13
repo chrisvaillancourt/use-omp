@@ -40,7 +40,8 @@ session_dir=$(mktemp -d "${TMPDIR:-/tmp}/omp-session.XXXXXX")
 run_dir=$(mktemp -d "${TMPDIR:-/tmp}/omp-run.XXXXXX")
 # Memory is off so the run is independent of earlier ones (drop the overlay to keep the user's setting).
 # --wait-async keeps the run alive until its background subagents, long bash or eval calls, and `cmd &` shell
-# jobs with a finite deadline finish, even when the user's config sets async.printWake: false. omp has no setting that runs them inline.
+# jobs whose bash call set an explicit positive timeout finish, even when the user's config sets
+# async.printWake: false. Other `cmd &` jobs are observe-only. omp has no setting that runs them inline.
 printf 'memory:\n  backend: off\n' > "$run_dir/omp-overlay.yml"
 omp -p --cwd "$workspace" --model "$model" --session-dir "$session_dir" --wait-async \
   --config "$run_dir/omp-overlay.yml" --mode json --max-time 60m -- "$prompt" \
@@ -62,9 +63,9 @@ The first line is a `session` header (`version`, `id`, `cwd`, `timestamp`). Even
 - `message_end`: complete message. For `message.role == "assistant"`, it carries `content[]` (`text`, `thinking`, and `toolCall` blocks), `provider`, `model`, `stopReason`, optional `errorMessage`, and `usage` (`input`, `output`, `cacheRead`, `cacheWrite`, `totalTokens`, `cost.total`).
 - `tool_execution_start`: `toolCallId`, `toolName`, `args`. `tool_execution_end`: `toolName`, `result`, `isError`.
 - `auto_retry_*`, `retry_fallback_*`, `auto_compaction_*`: retries, provider fallbacks, and compaction.
-- `agent_end`: one per stopped model loop. `isTerminal: true` ends the run; `isTerminal: false` marks a loop the run continues after (`yielded: false` for omp's own continuation such as a retry, `awaitingAsyncWork: true` when only a background job or child agent can resume it). Print mode without `--wait-async` exits on an `awaitingAsyncWork` end and cancels those jobs. It has no aggregate cost, and it is not a substitute for process completion or checking errors.
+- `agent_end`: one per stopped model loop. `isTerminal: true` ends the run; `isTerminal: false` marks a loop the run continues after (`yielded: false` for omp's own continuation such as a retry, `awaitingAsyncWork: true` when only a background job or child agent can resume it). Print mode waits past such an end by default; only with `async.printWake: false` and no `--wait-async` does it exit there and cancel those jobs. It has no aggregate cost, and it is not a substitute for process completion or checking errors.
 
-`scripts/summarize-events.jq` (in this skill's directory, `skill_dir`) reduces a captured file to the session ID, models used (sorted) and the final message's model (`final_model`), final stop reason and error, final text length, the number of answer messages (`answer_messages`, the messages `answer.md` joins), tool calls by name, tool errors, best-effort write targets (successful `write`/`edit`/`ast_edit` calls only; `bash` writes are not visible), subagent task count, background jobs started (with their types: `details.async` with state `running`, and a bash result's `details.backgroundJobs` for `cmd &`), subagent failures, retries, tokens, primary-agent and inline-subagent cost, and a `looks_complete` verdict:
+`scripts/summarize-events.jq` (in this skill's directory, `skill_dir`) reduces a captured file to the session ID, models used (sorted) and the final message's model (`final_model`), final stop reason and error, final text length, the number of answer messages (`answer_messages`, the messages `answer.md` joins), tool calls by name, tool errors, best-effort write targets (successful `write`/`edit`/`ast_edit` calls only; `bash` writes are not visible), subagent task count, background jobs started (with their types: `details.async` with state `running`, one per ID in `jobIds` when a task call started several, and a bash result's `details.backgroundJobs` for `cmd &`, where each job's `observeOnly` says whether the run waits for it), subagent failures, retries, tokens, primary-agent and inline-subagent cost, and a `looks_complete` verdict:
 
 ```sh
 jq -s -f "$skill_dir/scripts/summarize-events.jq" "$run_dir/events.jsonl"

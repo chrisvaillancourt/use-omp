@@ -14,7 +14,7 @@
 #   --read-only        opt-in: add --approval-mode always-ask, which refuses bash, eval, edits, MCP tools
 #                      and subagents, so the child cannot run tests or reproduce issues
 #   --allow-async      accepted and changes nothing. The wrapper keeps omp's background jobs (subagents, and
-#                      bash or eval calls still running after 60 seconds), as the TUI does, and passes
+#                      bash or eval calls still running after at most 60 seconds), as the TUI does, and passes
 #                      --wait-async, so print mode waits for them and wakes the child with each result (up to
 #                      --max-time) instead of cancelling them at exit. --no-async exits 2: omp 19.4.10 removed
 #                      the settings that ran these jobs inline.
@@ -180,7 +180,8 @@ args=(-p --cwd "$workspace" --mode json --max-time "$max_time")
 [ "$read_only" = yes ] && args+=(--approval-mode always-ask)
 # Background jobs stay on, as in the TUI; --wait-async keeps print mode alive until they finish and wakes the
 # run with each result (bounded by --max-time), instead of cancelling them at exit. Since omp 19.5.1 it also
-# holds the run for `cmd &` shell jobs that have a finite deadline.
+# holds the run for a `cmd &` shell job whose bash call passed an explicit positive timeout; other shell jobs
+# are observe-only (`observeOnly` in the bash result's details.backgroundJobs).
 args+=(--wait-async)
 # The wrapper's overlay goes first, so the caller's --config overlays (merged in order) override it.
 overlay=

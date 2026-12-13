@@ -50,6 +50,10 @@ check "a promoted bash command and a cmd & shell job count as two jobs; one job 
    && [ "$(jobs_of "$fixtures/events/bash-shell-job.jsonl" "$fixtures/events/bash-shell-job.jsonl")" = "[1,{\"bash\":1}]" ]'
 expect edit-sloppy '.write_targets == ["notes.txt"]' \
   "a sloppy-mode edit (omp 19.5.0's default, @@:open path) names its file"
+expect edge-sloppy-literal '.write_targets == ["docs/guide.md"]' \
+  "a sloppy edit names only its @@:open file, not hashline or apply_patch look-alikes in its literal text"
+expect edge-task-batch '.background_jobs == 3 and .background_job_types.task == 3' \
+  "a task call that starts several subagents (details.async.jobIds) counts one job per ID"
 expect edge-stop-with-toolcall '.looks_complete == false' "a stop that still carries a tool call is not final"
 expect edge-pause-turn '.looks_complete == false' "a pause_turn stop is not final"
 expect edge-no-agent-end '.looks_complete == false and .agent_end_seen == false' "a stream without agent_end is not complete"

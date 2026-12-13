@@ -18,29 +18,35 @@ def answer_message: .stopReason == "stop" and (.stopDetails.type? != "pause_turn
   and ([.content[]? | select(.type == "toolCall")] | length) == 0 and (answer_text | length) > 0;
 # Best-effort targets of a write/edit/ast_edit call: `path`, `paths` (may be globs or directories),
 # or the file headers inside a patch-style `input`: sloppy `@@:open path` (the default edit mode since
-# omp 19.5.0), hashline `[path#TAG]`, apply_patch `*** ... File: path`.
+# omp 19.5.0), hashline `[path#TAG]`, apply_patch `*** ... File: path`. Sloppy replacement text is literal,
+# so an input with `@@:open` headers is read for those alone; the other dialects are the fallback.
 def write_targets:
   if .args.path? then .args.path
   elif .args.paths? then .args.paths[]
   elif (.args.input? | type) == "string" then
-    ([.args.input | scan("(?m)^@@:open[ \\t]+([^\\n]*[^\\s])"), scan("(?m)^\\[([^#\\]\\n]+)#"),
-        scan("(?m)^\\*\\*\\* (?:Add|Update|Delete) File: ([^\\n]+)") | .[0]]
+    (.args.input as $in
+      | [$in | scan("(?m)^@@:open[ \\t]+([^\\n]*[^\\s])") | .[0]] as $sloppy
+      | (if ($sloppy | length) > 0 then $sloppy
+         else [$in | scan("(?m)^\\[([^#\\]\\n]+)#"), scan("(?m)^\\*\\*\\* (?:Add|Update|Delete) File: ([^\\n]+)") | .[0]] end)
       | if length > 0 then .[] else "?" end)
   else "?" end;
 # Background jobs a tool result started: a call still running after the foreground window (`details.async`,
-# state `running`: a task subagent, or a bash or eval call moved to the background), and shell jobs a bash
-# command left running with `cmd &` (`details.backgroundJobs`, omp 19.4.10 and later). A job ID seen twice
-# counts once.
+# state `running`: task subagents, one per ID in `jobIds` when one call started several, or a bash or eval
+# call moved to the background), and shell jobs a bash command left running with `cmd &`
+# (`details.backgroundJobs`, omp 19.4.10 and later). A job ID seen twice counts once.
 def started_jobs:
-  [(.result.details.async? | objects | select(.state == "running") | {id: .jobId, type: (.type // "?")}),
+  [(.result.details.async? | objects | select(.state == "running") | (.type // "?") as $type
+     | (if (.jobIds | type) == "array" and (.jobIds | length) > 0 then .jobIds[] else .jobId end)
+     | {id: ., type: $type}),
    (.result.details.backgroundJobs? | arrays | .[] | objects | {id, type: "bash"})][];
 [.[] | objects | select((.type | type) == "string")] as $events
 | [$events[] | select(.type == "tool_execution_end" and .isError == true) | .toolCallId] as $failed
 | [$events[] | assistant] as $msgs
 | [$msgs[] | select(answer_message) | answer_text] as $answers
 # The JSON stream brackets every model loop with agent_start and agent_end; `isTerminal: false` marks a loop
-# the run continues after (a retry, a reminder, a background job's result). Print mode without --wait-async
-# exits on such an end and cancels the jobs it awaited (`awaitingAsyncWork`), so the last loop's agent_end
+# the run continues after (a retry, a reminder, a background job's result). Print mode with
+# `async.printWake: false` and no --wait-async exits on such an end and cancels the jobs it awaited
+# (`awaitingAsyncWork`); a stream cut off while waiting ends the same way. So the last loop's agent_end
 # must be terminal, and the final message is the last loop's. A stream without the flag is treated as terminal.
 | ([$events | to_entries[] | select(.value.type == "agent_start") | .key] | last // -1) as $last_start
 | ([$events[($last_start + 1):][] | select(.type == "agent_end")] | last) as $last_end
@@ -72,8 +78,9 @@ def started_jobs:
       | select(.toolCallId as $id | $failed | index($id) | not)
       | write_targets] | unique),
     subagent_tasks: ([$events[] | select(.type == "tool_execution_start" and .toolName == "task")] | length),
-    # Background jobs (started_jobs). Print mode without --wait-async cancels jobs still running when the
-    # primary turn ends, so a nonzero count means checking that their results arrived.
+    # Background jobs (started_jobs). Print mode with `async.printWake: false` and no --wait-async cancels
+    # jobs still running when the primary turn ends, and a `cmd &` job marked `observeOnly` is never waited
+    # for, so a nonzero count means checking that their results arrived.
     background_jobs: ($jobs | length),
     background_job_types: ($jobs | map(.type) | group_by(.) | map({key: .[0], value: length}) | from_entries),
     subagent_cost_usd: ([$events[] | select(.type == "tool_execution_end" and .toolName == "task")
