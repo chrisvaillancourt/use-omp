@@ -66,7 +66,7 @@ Each entry records what was decided, why, the evidence, and when to revisit it. 
 
 **What `--read-only` does:** only read-tier tools run. `bash`, `eval`, edits, MCP tools, and omp's own subagents fail with `requires approval but no interactive UI available`, yet the run still exits 0 and can look complete. Read tier still includes web search, URL reads, and `memory_edit`, and the user's `tools.approval` and `bash.patterns` allow rules bypass the mode, so it is not a sandbox.
 
-**Worktree caveat:** a `git worktree` shares branches, tags, stash, config, and hooks with the main checkout. When the reviewer may run git commands that change refs, use `git clone --no-local`.
+**Worktree caveat:** a `git worktree` shares branches, tags, stash, config, and hooks with the main checkout. When the reviewer may run git commands that change refs, use `git clone --no-local`. A clone lacks the source's remote-tracking branches, so a commit held only as `origin/<branch>` is fetched into it by that ref (reproduced on git 2.56.1, 2026-12-16: the checkout failed with "unable to read tree" until the fetch). Revisit if git's clone starts copying remote-tracking refs.
 
 ## 6. Keep background jobs and wait for them; `--no-async` is gone
 
